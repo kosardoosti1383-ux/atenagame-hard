@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+  <meta charset="utf-8" />
+  <title>Atena - Hard Dino (Random Spawns)</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{
+      background:#f3f4f6;
+      height:100vh;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      font-family:Arial, Helvetica, sans-serif;
+    }
+    #game{
+      width:800px;
+      height:250px;
+      background: linear-gradient(#eaeaea, #ddd);
+      border:2px solid #333;
+      position:relative;
+      overflow:hidden;
+    }
+
+    /* پلیر */
+    #player{
+      position:absolute;
+      left:50px;
+      bottom:0;
+      width:80px;
+      height:100px;
+      background:url("atena.png.png") no-repeat center/contain;
+      z-index:10;
+    }
+
+    /* container برای موانع (موانع به‌صورت داینامیک اضافه میشن) */
+    .obstacle{
+      position:absolute;
+      bottom:0;
+      width:70px;
+      height:70px;
+      background-size:contain;
+      background-repeat:no-repeat;
+      background-position:center;
+    }
+
+    #score{
+      position:absolute;
+      top:8px;
+      right:16px;
+      font-weight:700;
+      font-size:18px;
+      color:#222;
+      z-index:20;
+    }
+
+    /* پیام شروع و Game Over */
+    #message{
+      position:absolute;
+      left:50%;
+      top:40%;
+      transform:translateX(-50%);
+      background:rgba(255,255,255,0.9);
+      padding:12px 16px;
+      border-radius:8px;
+      box-shadow:0 2px 8px rgba(0,0,0,0.15);
+      text-align:center;
+      display:none;
+      z-index:30;
+    }
+
+    button{margin-top:8px;padding:6px 12px;cursor:pointer}
+  </style>
+</head>
+<body>
+  <div id="game">
+    <div id="player"></div>
+    <div id="score">Score: 0</div>
+    <div id="message">
+      <div id="msg-text">Press Space to start</div>
+      <button id="startBtn">Start</button>
+    </div>
+  </div>
+
+  <script>
+    // عناصر
+    const game = document.getElementById('game');
+    const player = document.getElementById('player');
+    const scoreEl = document.getElementById('score');
+    const message = document.getElementById('message');
+    const msgText = document.getElementById('msg-text');
+    const startBtn = document.getElementById('startBtn');
+
+    // تنظیمات بازی
+    const GAME_WIDTH = 800;
+    const PLAYER_WIDTH = 80;
+    const PLAYER_HEIGHT = 100;
+    const GRAVITY = 3;
+    const JUMP_VELOCITY = 22;
+
+    // obstacles filenames (استفاده‌شده طبق اسم فایل‌هایی که گفتی)
+    const obstacleFiles = ["horse.png.png","duck.png.png"];
+
+    // حالت بازی
+    let playing = false;
+    let score = 0;
+    let obstacles = []; // آرایه اشیاء مانع
+    let lastTime = null;
+
+    // سختی / اسپاون
+    let baseSpeed = 5;            // سرعت اولیه پیکسل در فریم (مقیاس)
+    let speed = baseSpeed;
+    let spawnMin = 900;           // مین زمان بین اسپاون (ms)
+    let spawnMax = 1600;          // ماکس
+    const spawnDecreaseStep = 80; // هر بار کم میشه
+    const spawnMinLimit = 300;    // پایین‌ترین حد فاصله (ms)
+    const distanceResetMin = 400; // حداقل فاصله px برای بازگشت مانع (استفاده منطقی)
+    let nextSpawnTimer = null;
+
+    // حالت پرش
+    let vy = 0;
+    let isOnGround = true;
+
+    // نمایش پیام شروع
+    function showMessage(text, showStart=true){
+      msgText.textContent = text;
+      message.style.display = 'block';
+      startBtn.style.display = showStart ? 'inline-block' : 'none';
+    }
+    showMessage("برای شروع Space رو بزن یا Start رو بزن");
+
+    // شروع بازی
+    function startGame(){
+      // ریست کلی
+      playing = true;
+      score = 0;
+      scoreEl.textContent = "Score: 0";
+      obstacles.forEach(o => o.el.remove());
+      obstacles = [];
+      speed = baseSpeed;
+      spawnMin = 900;
+      spawnMax = 1600;
+      nextSpawn(); // شروع اسپاون
+      isOnGround = true;
+      vy = 0;
+      message.style.display = 'none';
+      lastTime = null;
+      requestAnimationFrame(loop);
+    }
+
+    startBtn.addEventListener('click', startGame);
+
+    // کنترل پرش
+    document.addEventListener('keydown', e => {
+      if (e.code === 'Space') {
+        if (!playing) { startGame(); return; }
+        if (isOnGround) {
+          vy = -JUMP_VELOCITY;
+          isOnGround = false;
+        }
+      }
+    });
+
+    // تابع اسپاون مانع (بعد از هر اسپاون، زمان بعدی با setTimeout تعیین میشه)
+    function spawnObstacle(){
+      const el = document.createElement('div');
+      el.className = 'obstacle';
+      // انتخاب عکس تصادفی
+      const file = obstacleFiles[Math.floor(Math.random()*obstacleFiles.length)];
+      el.style.backgroundImage = `url("${file}")`;
+
+      // ارتفاع و عرض دلخواه برای تنوع (اندازه مانع رو کمی تصادفی کن)
+      const w = 50 + Math.floor(Math.random()*40); // 50..89
+      const h = 50 + Math.floor(Math.random()*40);
+      el.style.width = w + 'px';
+      el.style.height = h + 'px';
+
+      // قرار دادن در ابتدای سمت راست (خارج از صفحه)
+      const startX = GAME_WIDTH + 20 + Math.floor(Math.random()*120); // کمی خارج از صفحه قرار میگیره
+      el.style.left = startX + 'px';
+      game.appendChild(el);
+
+      // اضافه کردن به آرایه با وضعیت
+      obstacles.push({
+        el,
+        x: startX,
+        w, h
+      });
+    }
+
+    // برنامه ریزی اسپاون بعدی با زمان تصادفی بین min و max
+    function nextSpawn(){
+      if (!playing) return;
+      const delay = spawnMin + Math.random()*(spawnMax - spawnMin);
+      nextSpawnTimer = setTimeout(() => {
+        spawnObstacle();
+        nextSpawn();
+      }, delay);
+    }
+
+    // loop اصلی (requestAnimationFrame)
+    function loop(timestamp){
+      if (!playing) return;
+      if (!lastTime) lastTime = timestamp;
+      const dt = timestamp - lastTime;
+      lastTime = timestamp;
+
+      // حرکت پلیر (محاسبه vy و y)
+      let playerBottom = parseFloat(getComputedStyle(player).bottom) || 0;
+      // update vy with gravity
+      vy += GRAVITY * (dt/16.67); // normalize to ~60fps
+      playerBottom += vy * (dt/16.67);
+
+      // برخورد با زمین
+      if (playerBottom >= 0){
+        playerBottom = 0;
+        vy = 0;
+        isOnGround = true;
+      } else {
+        // اگر منفی یعنی بالا، not on ground
+        isOnGround = false;
+      }
+      player.style.bottom = playerBottom + 'px';
+
+      // حرکت موانع
+      for (let i = obstacles.length-1; i >= 0; i--){
+        const ob = obstacles[i];
+        ob.x -= speed * (dt/16.67); // حرکت متناسب با فریم
+        ob.el.style.left = ob.x + 'px';
+
+        // وقتی مانع کاملا از صفحه خارج شد، حذفش و افزایش امتیاز
+        if (ob.x + ob.w < 0){
+          ob.el.remove();
+          obstacles.splice(i,1);
+          score++;
+          scoreEl.textContent = "Score: " + score;
+
+          // هر 5 امتیاز سخت‌تر کن
+          if (score % 5 === 0){
+            speed += 1; // افزایش سرعت
+            // کم کردن بازه‌ی اسپاون تا حداقل محدود
+            spawnMin = Math.max(spawnMinLimit, spawnMin - spawnDecreaseStep);
+            spawnMax = Math.max(spawnMin + 100, spawnMax - spawnDecreaseStep);
+          }
+        } else {
+          // چک برخورد با بازیکن (AABB)
+          const playerRect = player.getBoundingClientRect();
+          const obRect = ob.el.getBoundingClientRect();
+          // با توجه به اینکه هر دو داخل یک کانتینر هستند، می‌توان مستقیم مقایسه کرد
+          if (!(playerRect.right < obRect.left ||
+                playerRect.left > obRect.right ||
+                playerRect.bottom < obRect.top ||
+                playerRect.top > obRect.bottom)){
+            // برخورد
+            gameOver();
+            return;
+          }
+        }
+      }
+
+      // ادامه حلقه
+      requestAnimationFrame(loop);
+    }
+
+    function gameOver(){
+      playing = false;
+      clearTimeout(nextSpawnTimer);
+      showMessage("Game Over — Score: " + score, false);
+    }
+
+    // وقتی پنجره فوکوس رو از دست داد، بازی رو متوقف کن تا اتفاق عجیب نیفته
+    window.addEventListener('blur', () => {
+      if (playing) {
+        // نگه داری وضعیت: متوقف میشه و پیام میده (کاربر می‌تونه Start بزنه دوباره)
+        playing = false;
+        clearTimeout(nextSpawnTimer);
+        showMessage("Paused — Press Start to play again", true);
+      }
+    });
+
+    // اطمینان: اگر تصاویری در دسترس نیستند، پیام راهنما
+    function checkImagesExist(){
+      // تست با fetch غیر همزمان ممکنه بلوکه کنه؛ پس فقط چک میکنیم که مرورگر بتونه لود کنه با Image object
+      const files = ["atena.png.png","horse.png.png","duck.png.png"];
+      let missing = [];
+      files.forEach(f => {
+        const img = new Image();
+        img.onload = () => {};
+        img.onerror = () => { missing.push(f); };
+        img.src = f + '?_t=' + Date.now();
+      });
+      // بعد از 300ms بررسی می‌کنیم (این روش ساده و کافی برای راه‌اندازی محلیه)
+      setTimeout(() => {
+        if (missing.length){
+          showMessage("تصاویر پیدا نشدن: " + missing.join(', ') + ". لطفاً فایل‌ها رو کنار index.html بذار و صفحه رو ریفرش کن.", false);
+        }
+      }, 350);
+    }
+    // اجرا در ابتدا
+    checkImagesExist();
+
+  </script>
+</body>
+</html>
